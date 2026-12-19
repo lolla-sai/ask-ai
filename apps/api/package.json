@@ -1,0 +1,23 @@
+{
+  "name": "@ask-ai/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ask-ai/action-kit": "workspace:*",
+    "@ask-ai/catalog": "workspace:*",
+    "@ask-ai/contracts": "workspace:*",
+    "@hono/node-server": "^1.19.20",
+    "hono": "^4.13.27"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3"
+  }
+}

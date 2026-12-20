@@ -16,7 +16,7 @@ pnpm dev                 # starts the API and the web app together
 
 | What | URL |
 | --- | --- |
-| Web app (action console) | http://localhost:5173 |
+| Web app (agent chat) | http://localhost:5173 |
 | API | http://localhost:8787/api |
 
 Run the apps on their own with `pnpm dev:api` or `pnpm dev:web`. Check types across every package with `pnpm typecheck`. Build the web app with `pnpm build`.

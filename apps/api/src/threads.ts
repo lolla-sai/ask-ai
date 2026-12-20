@@ -15,7 +15,7 @@ interface RunRequest {
 
 /** LangChain message classes serialize to their constructor form; the browser wants plain data. */
 function plainMessage(msg: BaseMessage) {
-  const m = msg as BaseMessage & { tool_calls?: unknown[]; tool_call_id?: string };
+  const m = msg as BaseMessage & { tool_calls?: unknown[]; tool_call_id?: string; status?: string };
   return {
     id: m.id,
     type: m.getType(),
@@ -23,6 +23,7 @@ function plainMessage(msg: BaseMessage) {
     name: m.name,
     tool_calls: m.tool_calls,
     tool_call_id: m.tool_call_id,
+    status: m.status, // tool messages: 'error' when the call failed or was rejected
   };
 }
 

@@ -43,6 +43,10 @@ curl -X POST localhost:8787/api/actions/contacts.search \
 | `GET /api/health` | Status plus how many modules and actions are loaded |
 | `GET /api/actions` | The catalog: every action with a JSON Schema generated from its Zod input |
 | `POST /api/actions/:actionId` | Run one action with `{ "input": { … } }` |
+| `GET /api/threads/:threadId` | A chat thread's messages, plan (todos) and pending approvals |
+| `POST /api/threads/:threadId/messages` | Send `{ "input": { "messages": [...] } }` or resume with `{ "command": { "resume": { "decisions": [...] } } }`; streams the run as SSE |
+
+The agent reads its keys from `apps/api/.env` (`TAVILY_API_KEY`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_DEPLOYMENT_NAME`). Set `AGENT_APPROVE_TOOLS=internet_search` to make the agent ask for approval before those tools run.
 
 Every result uses the same envelope. Success is `{ ok: true, data, summary, affected }`. Failure is `{ ok: false, error: { code, message, retryable } }`, with an HTTP status that matches the code (`VALIDATION` 400, `NOT_FOUND` 404, `CONFLICT` 409, …).
 

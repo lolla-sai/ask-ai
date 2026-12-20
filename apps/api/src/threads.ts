@@ -1,0 +1,139 @@
+import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { Command, type StateSnapshot } from '@langchain/langgraph';
+import { isBaseMessage, type BaseMessage, type BaseMessageLike } from '@langchain/core/messages';
+import type { ResearchAgent } from '@ask-ai/agent';
+
+/**
+ * Body sent by FetchStreamTransport from @langchain/langgraph-sdk/ui:
+ * either a new input, or a command that resumes a paused (interrupted) run.
+ */
+interface RunRequest {
+  input?: { messages?: unknown[] } | null;
+  command?: { resume?: unknown } | null;
+}
+
+/** LangChain message classes serialize to their constructor form; the browser wants plain data. */
+function plainMessage(msg: BaseMessage) {
+  const m = msg as BaseMessage & { tool_calls?: unknown[]; tool_call_id?: string };
+  return {
+    id: m.id,
+    type: m.getType(),
+    content: m.content,
+    name: m.name,
+    tool_calls: m.tool_calls,
+    tool_call_id: m.tool_call_id,
+  };
+}
+
+function toPlain(value: unknown, depth = 0): unknown {
+  if (depth > 20) return null;
+  if (isBaseMessage(value)) return plainMessage(value);
+  if (Array.isArray(value)) return value.map((v) => toPlain(v, depth + 1));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, v]) => typeof v !== 'function')
+        .map(([k, v]) => [k, toPlain(v, depth + 1)]),
+    );
+  }
+  return value;
+}
+
+/**
+ * Chat threads backed by the agent's checkpointer.
+ * `:threadId` is the LangGraph thread_id: one conversation, many checkpoints.
+ */
+export function createThreadRoutes(agent: ResearchAgent) {
+  const routes = new Hono();
+  const running = new Set<string>();
+  const configFor = (threadId: string) => ({ configurable: { thread_id: threadId } });
+
+  // DeepAgent's getState is typed `never`; at runtime it is a regular graph snapshot.
+  const snapshot = (threadId: string) => agent.getState(configFor(threadId)) as Promise<StateSnapshot>;
+
+  async function pendingInterrupts(threadId: string) {
+    const state = await snapshot(threadId);
+    return state.tasks.flatMap((task) => task.interrupts);
+  }
+
+  /** Current messages, plan (todos) and any approval the run is waiting on. */
+  routes.get('/threads/:threadId', async (c) => {
+    const threadId = c.req.param('threadId');
+    const state = await snapshot(threadId);
+    const values = (state.values ?? {}) as { messages?: unknown[]; todos?: unknown[] };
+    return c.json(
+      toPlain({
+        threadId,
+        messages: values.messages ?? [],
+        todos: values.todos ?? [],
+        interrupts: state.tasks.flatMap((task) => task.interrupts),
+      }),
+    );
+  });
+
+  /**
+   * Send a message, or resume after an interrupt, and stream the run as SSE.
+   * Event names follow LangGraph's format: `<mode>` for the main agent,
+   * `<mode>|<namespace>` for subgraphs such as sub-agents.
+   */
+  routes.post('/threads/:threadId/messages', async (c) => {
+    const threadId = c.req.param('threadId');
+    const body = (await c.req.json().catch(() => ({}))) as RunRequest;
+    const resume = body.command?.resume;
+    const messages = body.input?.messages;
+
+    if (resume === undefined && !(Array.isArray(messages) && messages.length > 0)) {
+      return c.json({ error: 'Send { input: { messages: [...] } } or { command: { resume } }' }, 400);
+    }
+    if (running.has(threadId)) {
+      return c.json({ error: 'A run is already in progress on this thread' }, 409);
+    }
+
+    // Approvals are enforced here: a resume needs a pending interrupt, and a new
+    // message can't skip one.
+    const pending = await pendingInterrupts(threadId);
+    if (resume !== undefined && pending.length === 0) {
+      return c.json({ error: 'Nothing to resume: this thread is not waiting for approval' }, 409);
+    }
+    if (resume === undefined && pending.length > 0) {
+      return c.json({ error: 'This thread is waiting for approval; resume it first' }, 409);
+    }
+
+    running.add(threadId);
+    const abort = new AbortController();
+
+    return streamSSE(c, async (sse) => {
+      sse.onAbort(() => abort.abort());
+      try {
+        const stream = await agent.stream(resume !== undefined ? new Command({ resume }) : { messages: messages as BaseMessageLike[] }, {
+          ...configFor(threadId),
+          streamMode: ['updates', 'messages'],
+          subgraphs: true,
+          signal: abort.signal,
+        });
+        for await (const [namespace, mode, chunk] of stream) {
+          // A `messages` chunk is [message, metadata]; only the node name is useful to the UI.
+          const payload =
+            mode === 'messages'
+              ? [chunk[0], { langgraph_node: (chunk[1] as { langgraph_node?: string }).langgraph_node }]
+              : chunk;
+          await sse.writeSSE({
+            event: namespace.length ? `${mode}|${namespace.join('|')}` : mode,
+            data: JSON.stringify(toPlain(payload)),
+          });
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) {
+          console.error(`Run on thread ${threadId} failed`, error);
+          const message = error instanceof Error ? error.message : String(error);
+          await sse.writeSSE({ event: 'error', data: JSON.stringify({ message }) });
+        }
+      } finally {
+        running.delete(threadId);
+      }
+    });
+  });
+
+  return routes;
+}

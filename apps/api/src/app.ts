@@ -9,6 +9,8 @@ import {
   type ServiceContext,
 } from '@ask-ai/action-kit';
 import { modules } from '@ask-ai/catalog';
+import { createResearchAgent } from '@ask-ai/agent';
+import { createThreadRoutes } from './threads';
 import {
   invokeActionRequestSchema,
   type ErrorCode,
@@ -78,6 +80,12 @@ export function createApp() {
     };
     return c.json(response, result.ok ? 200 : STATUS_BY_CODE[result.error.code]);
   });
+
+  /** Chat with the agent. Set AGENT_APPROVE_TOOLS=tool_a,tool_b to require approval for those tools. */
+  const agent = createResearchAgent({
+    approveTools: (process.env.AGENT_APPROVE_TOOLS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+  });
+  app.route('/', createThreadRoutes(agent));
 
   return { app, registry };
 }

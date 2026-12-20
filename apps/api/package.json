@@ -4,15 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "tsx --env-file-if-exists=.env src/index.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@ask-ai/action-kit": "workspace:*",
+    "@ask-ai/agent": "workspace:*",
     "@ask-ai/catalog": "workspace:*",
     "@ask-ai/contracts": "workspace:*",
     "@hono/node-server": "^1.19.20",
+    "@langchain/core": "^1.5.6",
+    "@langchain/langgraph": "^1.8.1",
     "hono": "^4.13.27"
   },
   "devDependencies": {

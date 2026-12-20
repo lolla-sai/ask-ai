@@ -1,85 +1,54 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { useAgentChat } from './useAgentChat';
+import { onMounted } from 'vue';
+import { PlusIcon } from '@lucide/vue';
+import { Button } from '@/components/ui/button';
+import ApprovalPrompt from '@/components/chat/ApprovalPrompt.vue';
+import ChatThread from '@/components/chat/ChatThread.vue';
+import PlanTrace from '@/components/chat/PlanTrace.vue';
+import PromptInput from '@/components/chat/PromptInput.vue';
+import { useAgentChat } from '@/composables/useAgentChat';
 
+// Keep the conversation across reloads by remembering its thread id.
 const THREAD_KEY = 'ask-ai.threadId';
 const savedThread = localStorage.getItem(THREAD_KEY) ?? crypto.randomUUID();
 localStorage.setItem(THREAD_KEY, savedThread);
 
-const { threadId, messages, todos, approval, activity, busy, error, send, respond, stop, load } =
-  useAgentChat(savedThread);
-const draft = ref('');
-
-function submit() {
-  const text = draft.value;
-  draft.value = '';
-  void send(text);
-}
+const chat = useAgentChat(savedThread);
+const { messages, toolResults, todos, approval, busy, error } = chat;
 
 function newThread() {
   const id = crypto.randomUUID();
   localStorage.setItem(THREAD_KEY, id);
-  void load(id);
+  void chat.load(id);
 }
 
-onMounted(() => load());
+onMounted(() => chat.load());
 </script>
 
 <template>
-  <main>
-    <h1>Ask AI</h1>
-    <p>
-      Thread <code>{{ threadId }}</code>
-      <button type="button" :disabled="busy" @click="newThread">New thread</button>
-    </p>
+  <div class="flex h-dvh flex-col">
+    <header class="flex items-center justify-between border-b px-4 py-2">
+      <h1 class="font-semibold">Ask AI</h1>
+      <Button variant="ghost" size="sm" :disabled="busy" @click="newThread">
+        <PlusIcon /> New chat
+      </Button>
+    </header>
 
-    <section v-if="todos.length">
-      <h2>Plan</h2>
-      <ol>
-        <li v-for="todo in todos" :key="todo.content">[{{ todo.status }}] {{ todo.content }}</li>
-      </ol>
-    </section>
+    <main class="min-h-0 flex-1">
+      <ChatThread :messages="messages" :tool-results="toolResults" :busy="busy" />
+    </main>
 
-    <section>
-      <h2>Messages</h2>
-      <div v-for="m in messages" :key="m.id">
-        <template v-if="m.type === 'tool'">
-          <details>
-            <summary>tool result: {{ m.name }}</summary>
-            <pre>{{ m.content }}</pre>
-          </details>
-        </template>
-        <template v-else>
-          <p v-if="m.content"><strong>{{ m.type === 'human' ? 'You' : 'Agent' }}:</strong> {{ m.content }}</p>
-          <p v-for="call in m.tool_calls ?? []" :key="call.id">
-            → calls <code>{{ call.name }}</code> <code>{{ JSON.stringify(call.args) }}</code>
-          </p>
-        </template>
-      </div>
-      <p v-if="busy"><em>Agent is working…</em> <button type="button" @click="stop">Stop</button></p>
-      <p v-if="error"><strong>Error:</strong> {{ error }}</p>
-    </section>
-
-    <section v-if="approval">
-      <h2>Approval needed</h2>
-      <div v-for="(action, i) in approval.actionRequests" :key="i">
-        <p><code>{{ action.name }}</code></p>
-        <pre>{{ JSON.stringify(action.args, null, 2) }}</pre>
-      </div>
-      <button type="button" :disabled="busy" @click="respond({ type: 'approve' })">Approve</button>
-      <button type="button" :disabled="busy" @click="respond({ type: 'reject', message: 'The user rejected this action.' })">
-        Reject
-      </button>
-    </section>
-
-    <form @submit.prevent="submit">
-      <input v-model="draft" :disabled="busy || !!approval" placeholder="Ask something…" size="60" />
-      <button type="submit" :disabled="busy || !!approval || !draft.trim()">Send</button>
-    </form>
-
-    <details v-if="activity.length">
-      <summary>Sub-agent activity ({{ activity.length }})</summary>
-      <div v-for="(line, i) in activity" :key="i">{{ line }}</div>
-    </details>
-  </main>
+    <footer class="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pb-4">
+      <PlanTrace v-if="todos.length" :todos="todos" :busy="busy" />
+      <ApprovalPrompt
+        v-if="approval"
+        :request="approval"
+        :disabled="busy"
+        @approve="chat.respond({ type: 'approve' })"
+        @deny="chat.respond({ type: 'reject', message: 'The user denied this tool call.' })"
+      />
+      <p v-if="error" class="text-destructive text-sm">{{ error }}</p>
+      <PromptInput :busy="busy" :disabled="!!approval" @send="chat.send" @stop="chat.stop" />
+    </footer>
+  </div>
 </template>

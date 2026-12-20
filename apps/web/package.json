@@ -10,12 +10,24 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@comark/vue": "^0.10.1",
     "@langchain/langgraph-sdk": "^1.18.3",
+    "@lucide/vue": "^1.94.0",
+    "@vueuse/core": "^15.1.0",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "reka-ui": "^2.12.0",
+    "shadcn-vue": "^2.9.0",
+    "shiki": "^4.6.1",
+    "tw-animate-css": "^1.5.0",
     "vue": "^3.5.48"
   },
   "devDependencies": {
     "@ask-ai/contracts": "workspace:*",
+    "@tailwindcss/typography": "^0.5.20",
+    "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vite": "^8.4.4",
     "vue-tsc": "^3.4.3"

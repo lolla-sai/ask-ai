@@ -1,5 +1,12 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { FetchStreamTransport } from '@langchain/langgraph-sdk/ui';
+
+/** A tool call the agent asked for, as it appears on an AI message. */
+export interface ToolCall {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+}
 
 /** A message as the API sends it (plain data, not LangChain classes). */
 export interface ChatMessage {
@@ -7,8 +14,10 @@ export interface ChatMessage {
   type: 'human' | 'ai' | 'tool' | 'system';
   content: string;
   name?: string;
-  tool_calls?: { id?: string; name: string; args: Record<string, unknown> }[];
+  tool_calls?: ToolCall[];
   tool_call_id?: string;
+  /** Tool messages only: 'error' when the call failed or was rejected. */
+  status?: 'success' | 'error';
 }
 
 /** One step of the agent's plan, kept up to date by its write_todos tool. */
@@ -49,17 +58,22 @@ function toChatMessage(raw: RawMessage): ChatMessage {
  * POST /api/threads/:id/messages and folds LangGraph's events into state:
  * - `messages` (main agent): token chunks, appended to the matching AI message
  * - `updates` (main agent): finished messages, the plan (todos) and interrupts
- * - `<mode>|<namespace>`: work inside sub-agents, summarized as activity
+ * Events from inside sub-agents (`<mode>|<namespace>`) are skipped: a sub-agent's
+ * result arrives as the `task` tool's message, and its approvals as interrupts.
  */
 export function useAgentChat(initialThreadId: string) {
   const threadId = ref(initialThreadId);
   const messages = ref<ChatMessage[]>([]);
   const todos = ref<Todo[]>([]);
   const approval = ref<ApprovalRequest | null>(null);
-  const activity = ref<string[]>([]);
   const busy = ref(false);
   const error = ref<string | null>(null);
   let controller: AbortController | null = null;
+
+  /** Tool results by the id of the call that produced them. */
+  const toolResults = computed(
+    () => new Map(messages.value.filter((m) => m.type === 'tool').map((m) => [m.tool_call_id, m])),
+  );
 
   function upsert(message: ChatMessage) {
     const index = messages.value.findIndex((m) => m.id === message.id);
@@ -91,20 +105,6 @@ export function useAgentChat(initialThreadId: string) {
     }
   }
 
-  function handleSubgraph(namespace: string, mode: string, data: unknown) {
-    if (mode !== 'updates') return; // skip sub-agent token chunks; finished steps are enough
-    for (const [node, update] of Object.entries(data as Record<string, unknown>)) {
-      for (const u of Array.isArray(update) ? update : [update]) {
-        const msgs = (u as { messages?: RawMessage[] } | null)?.messages ?? [];
-        for (const m of msgs) {
-          const calls = m.tool_calls?.map((c) => c.name).join(', ');
-          const summary = calls ? `called ${calls}` : textOf(m.content).slice(0, 120);
-          if (summary) activity.value.push(`[${namespace.split(':')[0]} · ${node}] ${m.type}: ${summary}`);
-        }
-      }
-    }
-  }
-
   async function run(body: { input?: unknown; command?: { resume: unknown } }) {
     busy.value = true;
     error.value = null;
@@ -122,7 +122,7 @@ export function useAgentChat(initialThreadId: string) {
       for await (const { event, data } of events) {
         const [mode = '', ...namespace] = event.split('|');
         if (mode === 'error') error.value = (data as { message?: string })?.message ?? 'Run failed';
-        else if (namespace.length) handleSubgraph(namespace.join('|'), mode, data);
+        else if (namespace.length) continue; // sub-agent internals; its result arrives as a tool message
         else if (mode === 'messages') {
           const [message] = data as [RawMessage];
           if (message.type === 'ai') appendToken(message);
@@ -161,7 +161,6 @@ export function useAgentChat(initialThreadId: string) {
   /** Load a thread's saved state, e.g. after a page reload. */
   async function load(id = threadId.value) {
     threadId.value = id;
-    activity.value = [];
     error.value = null;
     const res = await fetch(`/api/threads/${encodeURIComponent(id)}`);
     if (!res.ok) {
@@ -178,5 +177,5 @@ export function useAgentChat(initialThreadId: string) {
     approval.value = state.interrupts[0]?.value ?? null;
   }
 
-  return { threadId, messages, todos, approval, activity, busy, error, send, respond, stop, load };
+  return { threadId, messages, toolResults, todos, approval, busy, error, send, respond, stop, load };
 }

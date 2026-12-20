@@ -6,7 +6,7 @@ export type { Registry, RegistryOptions } from './registry';
 
 export { ok, fail, isRetryable, ActionError } from './result';
 export type { ActionResult } from './result';
-export type { AffectedRecord, ErrorCode } from '@ask-ai/contracts';
+export type { ActionKind, AffectedRecord, ErrorCode, Risk } from '@ask-ai/contracts';
 
 export { systemClock, fixedClock, createSequentialIds } from './context';
 export type { ActionContext, Actor, Clock, IdGenerator, ServiceContext } from './context';

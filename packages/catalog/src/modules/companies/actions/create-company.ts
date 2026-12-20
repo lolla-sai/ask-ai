@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ActionError, defineAction, ok } from '@ask-ai/action-kit';
+import { activeUser } from '../../../shared/refs';
 import { CIN_PATTERN, COMPANY_ID_PREFIX, companiesOf, companySchema, normalizeDomain, type Company } from '../entity';
 
 export const createCompany = defineAction({
@@ -33,9 +34,9 @@ export const createCompany = defineAction({
     accountManagerId: z.string().optional().describe('User id of the account manager'),
   }),
   output: companySchema,
-  example: { name: 'Acme Inc', domain: 'acme.io', industry: 'Software', country: 'US' },
+  example: { name: 'Umbrella Labs', domain: 'umbrella.co', industry: 'Biotech', country: 'US' },
 
-  handler(input, ctx) {
+  async handler(input, ctx) {
     const companies = companiesOf(ctx);
     const active = companies.all().filter((c) => c.archivedAt === null);
 
@@ -45,6 +46,8 @@ export const createCompany = defineAction({
     if (input.cin && active.some((c) => c.cin === input.cin)) {
       throw new ActionError('CONFLICT', `A company with CIN ${input.cin} already exists`, { cin: input.cin });
     }
+
+    if (input.accountManagerId) await activeUser(ctx, input.accountManagerId);
 
     const now = ctx.clock.now().toISOString();
     const company: Company = {

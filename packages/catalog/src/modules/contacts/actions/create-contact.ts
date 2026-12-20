@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActionError, defineAction, ok } from '@ask-ai/action-kit';
-import { contactSchema, contactsOf, fullName, ID_PREFIX, type Contact } from '../entity';
+import { contactSchema, contactsOf, defaultPreferences, fullName, ID_PREFIX, type Contact } from '../entity';
+import { activeUser } from '../../../shared/refs';
 
 export const createContact = defineAction({
   id: 'contacts.create',
@@ -21,7 +22,7 @@ export const createContact = defineAction({
   output: contactSchema,
   example: { firstName: 'Sarah', lastName: 'Lee', email: 'sarah.lee@acme.io' },
 
-  handler(input, ctx) {
+  async handler(input, ctx) {
     const contacts = contactsOf(ctx);
     const email = input.email?.toLowerCase();
 
@@ -29,6 +30,8 @@ export const createContact = defineAction({
     if (email && contacts.all().some((c) => c.email === email && c.archivedAt === null)) {
       throw new ActionError('CONFLICT', `A contact with ${email} already exists`, { email });
     }
+
+    if (input.ownerId) await activeUser(ctx, input.ownerId);
 
     const now = ctx.clock.now().toISOString();
     const contact: Contact = {
@@ -38,6 +41,8 @@ export const createContact = defineAction({
       email: email ?? null,
       phone: input.phone ?? null,
       ownerId: input.ownerId ?? null,
+      preferences: { ...defaultPreferences },
+      mergedIntoId: null,
       createdAt: now,
       updatedAt: now,
       archivedAt: null,

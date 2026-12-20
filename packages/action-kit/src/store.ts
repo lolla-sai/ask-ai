@@ -13,6 +13,8 @@ export interface Collection<T extends Row> {
   insert(row: T): T;
   get(id: string): T | undefined;
   update(id: string, patch: Partial<Omit<T, 'id'>>): T;
+  /** Hard delete. Most modules archive instead; this is for true deletes (notes, unused tags…). */
+  remove(id: string): boolean;
   all(): T[];
 }
 
@@ -56,6 +58,9 @@ export function createMemoryStore(): EntityStore {
           const next = { ...row, ...patch, id } as T;
           table.set(id, clone(next));
           return clone(next);
+        },
+        remove(id) {
+          return table.delete(id);
         },
         all() {
           return [...table.values()].map((row) => clone(row) as T);

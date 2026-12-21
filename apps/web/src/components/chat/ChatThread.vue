@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/message-scroller';
 import type { ChatMessage } from '@/composables/useAgentChat';
 import AgentMessage from './AgentMessage.vue';
+import ExamplePrompts from './ExamplePrompts.vue';
 import UserMessage from './UserMessage.vue';
 
 /** The conversation (the Chat pattern). Tool results are shown on the call that produced them. */
@@ -17,6 +18,7 @@ const props = defineProps<{
   toolResults: Map<string | undefined, ChatMessage>;
   busy: boolean;
 }>();
+const emit = defineEmits<{ send: [text: string] }>();
 
 /** Skip tool messages and AI messages with nothing to show (e.g. a plan update only). */
 function isShown(message: ChatMessage): boolean {
@@ -35,9 +37,7 @@ function isStreaming(message: ChatMessage): boolean {
     <MessageScroller class="h-full">
       <MessageScrollerViewport>
         <MessageScrollerContent class="mx-auto max-w-3xl gap-6 px-4 py-6" :aria-busy="busy">
-          <p v-if="!messages.length" class="text-muted-foreground py-24 text-center text-sm">
-            Ask the agent something to get started.
-          </p>
+          <ExamplePrompts v-if="!messages.length" :disabled="busy" @send="emit('send', $event)" />
           <template v-for="message in messages" :key="message.id">
             <MessageScrollerItem
               v-if="isShown(message)"

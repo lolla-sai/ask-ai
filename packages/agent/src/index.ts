@@ -1,89 +1,88 @@
-import { createDeepAgent } from "deepagents";
-import { todoListMiddleware, tool } from "langchain";
-import { TavilySearch } from "@langchain/tavily";
-import { AzureChatOpenAI } from "@langchain/openai";
-import { MemorySaver, type BaseCheckpointSaver } from "@langchain/langgraph";
-import { z } from "zod";
+import { createDeepAgent } from 'deepagents';
+import { todoListMiddleware } from 'langchain';
+import { ChatOpenAI } from '@langchain/openai';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { MemorySaver, type BaseCheckpointSaver } from '@langchain/langgraph';
+import type { Registry } from '@ask-ai/action-kit';
+import { currentDate } from './current-date';
+import { buildSystemPrompt } from './prompt';
+import { actionRouting } from './routing/middleware';
+import { createRouter, type RouterOptions } from './routing/router';
+import { approvalRules, createActionTools, toolName, type ContextFor } from './tools/action-tools';
 
-const internetSearch = tool(
-  async ({
-    query,
-    maxResults = 5,
-    topic = "general",
-    includeRawContent = false,
-  }: {
-    query: string;
-    maxResults?: number;
-    topic?: "general" | "news" | "finance";
-    includeRawContent?: boolean;
-  }) => {
-    const tavilySearch = new TavilySearch({
-      maxResults,
-      tavilyApiKey: process.env.TAVILY_API_KEY,
-      includeRawContent,
-      topic,
-    });
-    return await tavilySearch._call({ query });
-  },
-  {
-    name: "internet_search",
-    description: "Run a web search",
-    schema: z.object({
-      query: z.string().describe("The search query"),
-      maxResults: z
-        .number()
-        .optional()
-        .default(5)
-        .describe("Maximum number of results to return"),
-      topic: z
-        .enum(["general", "news", "finance"])
-        .optional()
-        .default("general")
-        .describe("Search topic category"),
-      includeRawContent: z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Whether to include raw content"),
-    }),
-  },
-);
+export { createRouter } from './routing/router';
+export type { RouteDecision, Router } from './routing/router';
+export { toolName, actionIdOf, moduleOfTool } from './tools/action-tools';
 
-// System prompt to steer the agent to be an expert researcher
-const researchInstructions = `You are an expert researcher. Your job is to conduct thorough research and then write a polished report.
+/**
+ * Lookups sent on every call regardless of routing. Almost every request names a person,
+ * company or teammate, and actions take ids, so resolving names must always be possible.
+ * Three tools (~400 tokens) instead of routing three whole modules in on every turn.
+ */
+export const PINNED_ACTIONS = ['contacts.search', 'companies.search', 'users.list'];
 
-You have access to an internet search tool as your primary means of gathering information.
-
-## \`internet_search\`
-
-Use this to run an internet search for a given query. You can specify the max number of results to return, the topic, and whether raw content should be included.
-`;
-
-export interface ResearchAgentOptions {
+export interface AskAgentOptions {
+  registry: Registry;
+  /** Builds the service context (store, clock, actor) for each action call. Server-side only. */
+  contextFor: ContextFor;
   /** Where thread state is saved. Defaults to in-memory, which is lost on restart. */
   checkpointer?: BaseCheckpointSaver;
-  /** Tool names that pause for human approval before they run. */
-  approveTools?: string[];
+  routing?: RouterOptions;
+  /** Override the chat model (tests and measurements pass a fake one). Defaults to Azure OpenAI. */
+  model?: BaseChatModel;
 }
 
 /**
- * Builds the research agent. Reads AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT,
- * AZURE_OPENAI_API_DEPLOYMENT_NAME (and optionally AZURE_OPENAI_API_VERSION)
- * from the environment.
+ * The Ask AI agent: a deep agent whose tools are the registry's actions.
+ *
+ * All 500 actions are registered; the ActionRouting middleware shows the model only
+ * the routed modules' tools on each call (see routing/router.ts for the pipeline).
+ * Approval rules come from each action's declared risk.
+ *
+ * Reads AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_DEPLOYMENT_NAME
+ * (optionally AZURE_OPENAI_REASONING_EFFORT, default medium) from the environment.
  */
-export function createResearchAgent(options: ResearchAgentOptions = {}) {
-  const model = new AzureChatOpenAI({
-    azureOpenAIApiVersion: process.env.AZURE_OPENAI_API_VERSION ?? "2025-04-01-preview",
+export function createAskAgent({ registry, contextFor, checkpointer, routing, model }: AskAgentOptions) {
+  // Azure's OpenAI v1 API (<endpoint>/openai/v1) with the Responses API: gpt-6.1-terra only
+  // accepts tools together with reasoning there (/chat/completions needs reasoning off).
+  model ??= new ChatOpenAI({
+    model: process.env.AZURE_OPENAI_API_DEPLOYMENT_NAME,
+    apiKey: process.env.AZURE_OPENAI_API_KEY,
+    configuration: { baseURL: new URL('openai/v1', process.env.AZURE_OPENAI_ENDPOINT).href },
+    useResponsesApi: true,
+    reasoning: { effort: (process.env.AZURE_OPENAI_REASONING_EFFORT ?? 'medium') as 'medium' },
   });
 
+  const router = createRouter(registry.modules, routing);
+  const tools = createActionTools(registry, contextFor);
+  const routingMiddleware = actionRouting({ router, pinnedTools: PINNED_ACTIONS.map(toolName) });
+  const systemPrompt = buildSystemPrompt(registry.modules);
+  const dateMiddleware = currentDate(contextFor(undefined).clock);
+
   return createDeepAgent({
+    // The run name in traces; stable, because dashboards and evaluators filter on it.
+    name: 'ask-ai-agent',
     model,
-    tools: [internetSearch],
-    systemPrompt: researchInstructions,
-    middleware: [todoListMiddleware()],
-    checkpointer: options.checkpointer ?? new MemorySaver(),
-    interruptOn: Object.fromEntries((options.approveTools ?? []).map((name) => [name, true])),
+    tools,
+    systemPrompt,
+    middleware: [todoListMiddleware(), routingMiddleware, dateMiddleware],
+    // Replaces deepagents' default general-purpose sub-agent, which would otherwise receive
+    // all 500 tools with no routing. Same tools, same routing: the sub-agent routes on the
+    // task description it is given.
+    subagents: [
+      {
+        name: 'general-purpose',
+        description:
+          'Runs a self-contained part of a larger request in its own context, e.g. one item of a batch. ' +
+          'Give it a complete task description with the ids it needs; it returns a short report.',
+        systemPrompt,
+        tools,
+        middleware: [routingMiddleware, dateMiddleware],
+      },
+    ],
+    checkpointer: checkpointer ?? new MemorySaver(),
+    interruptOn: approvalRules(registry)
   });
 }
 
-export type ResearchAgent = ReturnType<typeof createResearchAgent>;
+export type AskAgent = ReturnType<typeof createAskAgent>;

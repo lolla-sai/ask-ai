@@ -8,7 +8,7 @@ export default defineModule({
   ref: 'M03',
   name: 'Leads',
   description: 'Capture, qualify, and route prospective customers.',
-  synonyms: ['lead', 'prospect', 'inquiry', 'enquiry', 'sign-up', 'qualify', 'lead score', 'lead source', 'gone quiet'],
+  synonyms: ['lead', 'prospect', 'inquiry', 'enquiry', 'sign-up', 'qualify', 'lead score', 'lead source', 'gone quiet', 'interested', 'showed interest', 'warm lead'],
   actions: [
     a.createLead, a.getLead, a.searchLeads, a.updateLead, a.assignLeadOwner,
     a.setLeadSource, a.recordQualification, a.updateLeadScore, a.disqualifyLead, a.convertLead,

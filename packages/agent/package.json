@@ -7,18 +7,26 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "route": "tsx scripts/route.ts",
+    "measure": "tsx scripts/measure-context.ts"
   },
   "dependencies": {
+    "@ask-ai/action-kit": "workspace:*",
     "@langchain/core": "^1.5.6",
     "@langchain/langgraph": "^1.8.1",
     "@langchain/openai": "^1.9.0",
-    "@langchain/tavily": "^1.2.2",
+    "@langfuse/tracing": "^6.2.0",
+    "@opentelemetry/api": "^1.10.0",
     "deepagents": "^1.17.3",
     "langchain": "^1.6.13",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ask-ai/catalog": "workspace:*",
+    "@types/node": "^22.0.0",
+    "js-tiktoken": "^1.0.21",
+    "tsx": "^4.23.16",
     "typescript": "~5.9.3"
   }
 }

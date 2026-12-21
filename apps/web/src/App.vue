@@ -35,7 +35,7 @@ onMounted(() => chat.load());
     </header>
 
     <main class="min-h-0 flex-1">
-      <ChatThread :messages="messages" :tool-results="toolResults" :busy="busy" />
+      <ChatThread :messages="messages" :tool-results="toolResults" :busy="busy" @send="chat.send" />
     </main>
 
     <footer class="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pb-4">

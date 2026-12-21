@@ -11,7 +11,8 @@
     "dev:api": "pnpm --filter @ask-ai/api dev",
     "dev:web": "pnpm --filter @ask-ai/web dev",
     "typecheck": "turbo run typecheck",
-    "build": "turbo run build"
+    "build": "turbo run build",
+    "eval": "pnpm --filter @ask-ai/evals eval"
   },
   "devDependencies": {
     "turbo": "^2.11.17",

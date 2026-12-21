@@ -1,6 +1,6 @@
 import { createDeepAgent } from 'deepagents';
 import { todoListMiddleware } from 'langchain';
-import { AzureChatOpenAI } from '@langchain/openai';
+import { ChatOpenAI } from '@langchain/openai';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { MemorySaver, type BaseCheckpointSaver } from '@langchain/langgraph';
 import type { Registry } from '@ask-ai/action-kit';
@@ -39,15 +39,18 @@ export interface AskAgentOptions {
  * the routed modules' tools on each call (see routing/router.ts for the pipeline).
  * Approval rules come from each action's declared risk.
  *
- * Reads AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_DEPLOYMENT_NAME
- * (and optionally AZURE_OPENAI_API_VERSION) from the environment.
+ * Reads AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_DEPLOYMENT_NAME
+ * (optionally AZURE_OPENAI_REASONING_EFFORT, default medium) from the environment.
  */
 export function createAskAgent({ registry, contextFor, checkpointer, routing, model }: AskAgentOptions) {
-  model ??= new AzureChatOpenAI({
-    azureOpenAIApiVersion: process.env.AZURE_OPENAI_API_VERSION ?? '2025-04-01-preview',
-    // The underlying model name, for tracing and cost: Azure calls go to a deployment, and
-    // without this LangChain reports its default model ("gpt-3.5-turbo") to Langfuse.
-    model: process.env.AZURE_OPENAI_MODEL_NAME ?? process.env.AZURE_OPENAI_API_DEPLOYMENT_NAME,
+  // Azure's OpenAI v1 API (<endpoint>/openai/v1) with the Responses API: gpt-6.1-terra only
+  // accepts tools together with reasoning there (/chat/completions needs reasoning off).
+  model ??= new ChatOpenAI({
+    model: process.env.AZURE_OPENAI_API_DEPLOYMENT_NAME,
+    apiKey: process.env.AZURE_OPENAI_API_KEY,
+    configuration: { baseURL: new URL('openai/v1', process.env.AZURE_OPENAI_ENDPOINT).href },
+    useResponsesApi: true,
+    reasoning: { effort: (process.env.AZURE_OPENAI_REASONING_EFFORT ?? 'medium') as 'medium' },
   });
 
   const router = createRouter(registry.modules, routing);

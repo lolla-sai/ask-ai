@@ -9,7 +9,7 @@ import {
   type ServiceContext,
 } from '@ask-ai/action-kit';
 import { modules } from '@ask-ai/catalog';
-import { createResearchAgent } from '@ask-ai/agent';
+import { createAskAgent } from '@ask-ai/agent';
 import { createThreadRoutes } from './threads';
 import {
   invokeActionRequestSchema,
@@ -81,11 +81,12 @@ export function createApp() {
     return c.json(response, result.ok ? 200 : STATUS_BY_CODE[result.error.code]);
   });
 
-  /** Chat with the agent. Set AGENT_APPROVE_TOOLS=tool_a,tool_b to require approval for those tools. */
-  const agent = createResearchAgent({
-    approveTools: (process.env.AGENT_APPROVE_TOOLS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-  });
-  app.route('/', createThreadRoutes(agent));
+  /**
+   * Chat with the agent. Its tools are the registry's actions, run with the same context as
+   * POST /actions; which actions need approval comes from each action's declared risk.
+   */
+  const agent = createAskAgent({ registry, contextFor });
+  app.route('/', createThreadRoutes(agent, { userIdFor: () => contextFor().actor.id }));
 
   return { app, registry };
 }

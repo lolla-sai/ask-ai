@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Command, type StateSnapshot } from '@langchain/langgraph';
 import { isBaseMessage, type BaseMessage, type BaseMessageLike } from '@langchain/core/messages';
-import type { ResearchAgent } from '@ask-ai/agent';
+import type { AskAgent } from '@ask-ai/agent';
+import { traceTurn } from './tracing/turn';
 
 /**
  * Body sent by FetchStreamTransport from @langchain/langgraph-sdk/ui:
@@ -45,7 +46,20 @@ function toPlain(value: unknown, depth = 0): unknown {
  * Chat threads backed by the agent's checkpointer.
  * `:threadId` is the LangGraph thread_id: one conversation, many checkpoints.
  */
-export function createThreadRoutes(agent: ResearchAgent) {
+/** Text of a message as sent by the client: a string, or content blocks with text parts. */
+function messageText(message: unknown): string {
+  const content = (message as { content?: unknown } | undefined)?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((b) => (typeof b?.text === 'string' ? b.text : '')).join(' ');
+  return '';
+}
+
+export interface ThreadRouteOptions {
+  /** Id of the user acting on this request; recorded on traces. */
+  userIdFor: () => string;
+}
+
+export function createThreadRoutes(agent: AskAgent, { userIdFor }: ThreadRouteOptions) {
   const routes = new Hono();
   const running = new Set<string>();
   const configFor = (threadId: string) => ({ configurable: { thread_id: threadId } });
@@ -104,37 +118,78 @@ export function createThreadRoutes(agent: ResearchAgent) {
     running.add(threadId);
     const abort = new AbortController();
 
+    // What the trace shows as its input: the user's words, or the approval decisions.
+    const turn = {
+      kind: resume !== undefined ? ('approval-resume' as const) : ('chat-turn' as const),
+      threadId,
+      userId: userIdFor(),
+      input: resume !== undefined ? resume : messageText((messages as unknown[]).at(-1)),
+    };
+
     return streamSSE(c, async (sse) => {
       sse.onAbort(() => abort.abort());
       try {
-        const stream = await agent.stream(resume !== undefined ? new Command({ resume }) : { messages: messages as BaseMessageLike[] }, {
-          ...configFor(threadId),
-          streamMode: ['updates', 'messages'],
-          subgraphs: true,
-          signal: abort.signal,
+        await traceTurn(turn, async (tracing) => {
+          try {
+            const stream = await agent.stream(
+              resume !== undefined ? new Command({ resume }) : { messages: messages as BaseMessageLike[] },
+              {
+                ...configFor(threadId),
+                streamMode: ['updates', 'messages'],
+                subgraphs: true,
+                signal: abort.signal,
+                callbacks: tracing.callbacks,
+              },
+            );
+            for await (const [namespace, mode, chunk] of stream) {
+              // A `messages` chunk is [message, metadata]; only the node name is useful to the UI.
+              const payload =
+                mode === 'messages'
+                  ? [chunk[0], { langgraph_node: (chunk[1] as { langgraph_node?: string }).langgraph_node }]
+                  : chunk;
+              await sse.writeSSE({
+                event: namespace.length ? `${mode}|${namespace.join('|')}` : mode,
+                data: JSON.stringify(toPlain(payload)),
+              });
+            }
+            tracing.setOutput(await turnOutcome(threadId));
+          } catch (error) {
+            if (abort.signal.aborted) {
+              tracing.setOutput({ aborted: 'The client disconnected before the run finished' });
+              return;
+            }
+            const message = error instanceof Error ? error.message : String(error);
+            tracing.setError(message);
+            throw error;
+          }
         });
-        for await (const [namespace, mode, chunk] of stream) {
-          // A `messages` chunk is [message, metadata]; only the node name is useful to the UI.
-          const payload =
-            mode === 'messages'
-              ? [chunk[0], { langgraph_node: (chunk[1] as { langgraph_node?: string }).langgraph_node }]
-              : chunk;
-          await sse.writeSSE({
-            event: namespace.length ? `${mode}|${namespace.join('|')}` : mode,
-            data: JSON.stringify(toPlain(payload)),
-          });
-        }
       } catch (error) {
-        if (!abort.signal.aborted) {
-          console.error(`Run on thread ${threadId} failed`, error);
-          const message = error instanceof Error ? error.message : String(error);
-          await sse.writeSSE({ event: 'error', data: JSON.stringify({ message }) });
-        }
+        console.error(`Run on thread ${threadId} failed`, error);
+        const message = error instanceof Error ? error.message : String(error);
+        await sse.writeSSE({ event: 'error', data: JSON.stringify({ message }) });
       } finally {
         running.delete(threadId);
       }
     });
   });
+
+  /**
+   * The turn's outcome for the trace output: the assistant's final reply, or, when the
+   * run paused, the actions waiting for approval.
+   */
+  async function turnOutcome(threadId: string) {
+    const state = await snapshot(threadId);
+    const pending = state.tasks.flatMap((task) => task.interrupts);
+    if (pending.length > 0) {
+      const requests = pending.flatMap(
+        (i) => (i.value as { actionRequests?: { name: string; args: unknown }[] })?.actionRequests ?? [],
+      );
+      return { awaitingApproval: requests.map(({ name, args }) => ({ action: name, args })) };
+    }
+    const messages = ((state.values ?? {}) as { messages?: BaseMessage[] }).messages ?? [];
+    const reply = [...messages].reverse().find((m) => m.getType() === 'ai');
+    return reply ? messageText(reply) : null;
+  }
 
   return routes;
 }

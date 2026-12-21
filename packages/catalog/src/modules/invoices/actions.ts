@@ -263,7 +263,7 @@ export const listOverdueInvoices = defineAction({
     const totalBalance = Math.round(rows.reduce((t, v) => t + v.balanceDue, 0) * 100) / 100;
     return ok(
       { items: rows.slice(0, limit), total: rows.length, totalBalance },
-      `${plural(rows.length, 'overdue invoice')} totalling ${totalBalance.toFixed(2)}${rows.length ? `: ${rows.map((v) => `${v.number} ${v.contactName} ${v.balanceDue.toFixed(2)} (${v.daysOverdue}d${v.lastReminderAt ? `, reminded ${v.lastReminderAt.slice(0, 10)}` : ''})`).join('; ')}` : ''}`,
+      `${plural(rows.length, 'overdue invoice')}${notRemindedWithinDays ? ` not reminded in the last ${notRemindedWithinDays} days (all of these match)` : ''} totalling ${totalBalance.toFixed(2)}${rows.length ? `: ${rows.map((v) => `${v.number} ${v.contactName} ${v.balanceDue.toFixed(2)} (${v.daysOverdue}d overdue, ${v.lastReminderAt ? `last reminded ${Math.floor((ctx.clock.now().getTime() - Date.parse(v.lastReminderAt)) / 864e5)}d ago` : 'never reminded'})`).join('; ')}` : ''}`,
     );
   },
 });

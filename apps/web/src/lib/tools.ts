@@ -4,12 +4,15 @@ import type { Component } from 'vue';
 /** How a tool call reads in the UI: "Ran {label}", "Run {label}?". */
 export function describeToolCall(name: string, args: Record<string, unknown>): { label: string; icon: Component } {
   switch (name) {
-    case 'internet_search':
-      return { label: `search “${args.query}”`, icon: SearchIcon };
+    case 'find_actions': {
+      const what = Array.isArray(args.modules) && args.modules.length ? args.modules.join(', ') : `“${args.query ?? ''}”`;
+      return { label: `find actions: ${what}`, icon: SearchIcon };
+    }
     case 'task':
       return { label: `sub-agent: ${args.description}`, icon: BotIcon };
     default:
-      return { label: name, icon: WrenchIcon };
+      // Business actions arrive as `module__action` (tool names can't contain dots).
+      return { label: name.replace('__', '.'), icon: WrenchIcon };
   }
 }
 
